@@ -130,7 +130,7 @@ export function NotificationCenter() {
   return (
     <div className="relative">
       <button
-        className="btn btn-ghost"
+        className="top-icon"
         aria-label={ar ? 'الإشعارات' : 'Notifications'}
         onClick={() => {
           const next = !open;

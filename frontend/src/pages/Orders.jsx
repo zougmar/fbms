@@ -83,6 +83,13 @@ export default function Orders() {
   }, [canManage]);
 
   useEffect(() => { load(); }, [filters]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (!params.has('search')) return;
+    const search = params.get('search') || '';
+    setFilters((current) => (current.search === search ? current : { ...current, search, page: 1 }));
+  }, [location.search]);
   useLiveReload(form ? [] : ['orders'], load);
 
   useEffect(() => {
