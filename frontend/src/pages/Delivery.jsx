@@ -6,6 +6,7 @@ import { money, STATUSES, statusLabel } from '../utils';
 import { Empty, Pagination } from '../components/ui';
 import CustomerContact from '../components/CustomerContact';
 import { WarningAlert } from '../notifications/alerts';
+import { RowCheck, SelectAll, SelectionBar, eachSelected, useRowSelection } from '../components/selection';
 
 export default function Delivery() {
   const { tx, allowed, fail, notify } = useApp();
@@ -14,11 +15,12 @@ export default function Delivery() {
   const [byCarrier, setByCarrier] = useState([]);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
   const [status, setStatus] = useState('');
 
   const load = () => {
     api.get('/delivery/board', { params: { page, status } }).then((res) => {
-      setRows(res.data.items); setPages(res.data.pages); setByCarrier(res.data.byCarrier || []);
+      setRows(res.data.items); setPages(res.data.pages); setTotal(res.data.total || 0); setByCarrier(res.data.byCarrier || []);
     }).catch(fail);
   };
   useEffect(() => { api.get('/shipping-companies').then((res) => setCarriers(res.data.items)).catch(fail); }, []);
@@ -56,6 +58,29 @@ export default function Delivery() {
   };
 
   const delayed = rows.filter((row) => row.status === 'Expédiée' && row.orderDate && Date.now() - new Date(row.orderDate).getTime() > 3 * 86400000);
+  const selection = useRowSelection(rows);
+  const [bulkStatus, setBulkStatus] = useState('Livrée');
+  const selectEveryDelivery = async () => {
+    const ids = [];
+    let pageNo = 1;
+    let pageCount = 1;
+    try {
+      do {
+        const res = await api.get('/delivery/board', { params: { page: pageNo, status, limit: 200 } });
+        ids.push(...(res.data.items || []).map((item) => item._id));
+        pageCount = res.data.pages || 1;
+        pageNo += 1;
+      } while (pageNo <= pageCount);
+      selection.setSelected([...new Set(ids)]);
+    } catch (error) { fail(error); }
+  };
+  const updateSelected = async () => {
+    const errors = await eachSelected(selection.selected, (id) => api.put(`/orders/${id}`, { status: bulkStatus }));
+    if (errors.length) notify.warning({ title: tx('Mise à jour partielle', 'تحديث جزئي'), message: errors[0] });
+    else notify.success({ title: tx('Livraisons mises à jour', 'تم تحديث التوصيل'), message: tx(`${selection.selected.length} colis mis à jour.`, `تم تحديث ${selection.selected.length} طرود.`) });
+    selection.setSelected([]);
+    load();
+  };
 
   return (
     <div className="grid gap-4">
@@ -73,9 +98,24 @@ export default function Delivery() {
         <option value="">{tx('Préparation, expédition, livraison, retour', 'التحضير والشحن والتسليم والإرجاع')}</option>
         {STATUSES.map((item) => <option key={item} value={item}>{statusLabel(item, tx)}</option>)}
       </select>
+      <SelectionBar count={selection.selected.length} label={tx('sélectionnés', 'محددة')}>
+        {selection.allSelected && total > selection.selected.length && (
+          <button className="btn btn-ghost" type="button" onClick={selectEveryDelivery}>{tx(`Sélectionner les ${total} colis`, `تحديد كل الطرود (${total})`)}</button>
+        )}
+        {allowed('delivery', 'edit') && <>
+          <select className="select max-w-xs" value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)}>
+            {STATUSES.map((item) => <option key={item} value={item}>{statusLabel(item, tx)}</option>)}
+          </select>
+          <button className="btn btn-primary" type="button" onClick={updateSelected}>{tx('Mettre à jour', 'تحديث')}</button>
+        </>}
+      </SelectionBar>
       <div className="card table-wrap">
-        <table className="data"><thead><tr><th>N°</th><th>{tx('Client', 'الزبون')}</th><th>{tx('Ville', 'المدينة')}</th><th>{tx('Montant', 'المبلغ')}</th><th>{tx('Société', 'الشركة')}</th><th>{tx('Suivi', 'التتبع')}</th><th>{tx('Statut', 'الحالة')}</th><th>{tx('Encaissé', 'المحصّل')}</th></tr></thead>
+        <table className="data"><thead><tr>
+          <th><SelectAll boxRef={selection.allBox} checked={selection.allSelected} onChange={selection.toggleAll} label={tx('Tout sélectionner', 'تحديد الكل')} /></th>
+          <th>N°</th><th>{tx('Client', 'الزبون')}</th><th>{tx('Ville', 'المدينة')}</th><th>{tx('Montant', 'المبلغ')}</th><th>{tx('Société', 'الشركة')}</th><th>{tx('Suivi', 'التتبع')}</th><th>{tx('Statut', 'الحالة')}</th><th>{tx('Encaissé', 'المحصّل')}</th>
+        </tr></thead>
           <tbody>{rows.map((row) => <tr key={row._id}>
+            <td><RowCheck checked={selection.selected.includes(row._id)} onChange={(checked) => selection.toggleOne(row._id, checked)} label={row.orderNumber} /></td>
             <td className="font-bold">{row.orderNumber}</td>
             <td>
               <div className="font-semibold">{row.customerName}</div>

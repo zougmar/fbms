@@ -3,6 +3,7 @@ import api, { isStale } from '../services/api';
 import { useLiveReload } from '../live';
 import { useApp } from '../context';
 import { Field, Modal } from '../components/ui';
+import { RowCheck, SelectAll, SelectionBar, eachSelected, useRowSelection } from '../components/selection';
 import { formatDate } from '../utils';
 
 const STATUSES = [
@@ -46,6 +47,7 @@ export default function Tasks() {
     if (!canEditTask) return;
     api.get('/tasks/assignees').then((res) => setPeople(res.data.items || [])).catch(fail);
   }, [canEditTask]);
+  const selection = useRowSelection(rows);
 
   const save = async () => {
     if (savingRef.current) return;
@@ -143,6 +145,26 @@ export default function Tasks() {
           </div>
         </section>
       )}
+      <div className="flex items-center gap-2 text-sm">
+        <SelectAll boxRef={selection.allBox} checked={selection.allSelected} onChange={selection.toggleAll} label={tx('Tout sélectionner', 'تحديد الكل')} />
+        <span>{tx('Tout sélectionner', 'تحديد الكل')}</span>
+      </div>
+      <SelectionBar count={selection.selected.length} label={tx('sélectionnées', 'محددة')}>
+        {oversee && allowed('tasks', 'delete') && <button className="btn btn-danger" type="button" onClick={async () => {
+          const proceed = await notify.confirm({
+            title: tx('Supprimer les tâches', 'حذف المهام'),
+            message: tx(`${selection.selected.length} tâche(s) seront supprimées.`, `سيتم حذف ${selection.selected.length} مهام.`),
+            cancelLabel: tx('Annuler', 'إلغاء'),
+            confirmLabel: tx('Supprimer', 'حذف')
+          });
+          if (!proceed) return;
+          const errors = await eachSelected(selection.selected, (id) => api.delete(`/tasks/${id}`));
+          selection.setSelected([]);
+          load();
+          if (errors.length) fail({ response: { data: { message: errors[0] } } });
+          else notify.success({ title: tx('Tâches supprimées', 'تم حذف المهام'), message: tx('La sélection a été traitée.', 'تمت معالجة التحديد.') });
+        }}>{tx('Supprimer', 'حذف')}</button>}
+      </SelectionBar>
       <div className="task-grid">
         {rows.map((row) => {
           const mine = String(row.assignee) === String(user?._id);
@@ -150,9 +172,12 @@ export default function Tasks() {
           return (
             <article key={row._id} className="card grid gap-3 p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h2 className="font-extrabold">{row.title}</h2>
-                  <p className="text-sm" style={{ color: 'var(--muted)' }}>{row.assigneeName} · {label(PRIORITIES, row.priority, tx)}</p>
+                <div className="flex items-start gap-3">
+                  <RowCheck checked={selection.selected.includes(row._id)} onChange={(checked) => selection.toggleOne(row._id, checked)} label={row.title} />
+                  <div>
+                    <h2 className="font-extrabold">{row.title}</h2>
+                    <p className="text-sm" style={{ color: 'var(--muted)' }}>{row.assigneeName} · {label(PRIORITIES, row.priority, tx)}</p>
+                  </div>
                 </div>
                 <span className={`status-pill ${row.status === 'done' ? 'status-done' : late ? 'status-cancel' : 'status-progress'}`}>{label(STATUSES, row.status, tx)}</span>
               </div>

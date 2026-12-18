@@ -7,6 +7,7 @@ import { useApp } from '../context';
 import { roleLabel } from '../utils';
 import { Field, Modal } from '../components/ui';
 import Avatar from '../components/Avatar';
+import { RowCheck, SelectAll, SelectionBar, eachSelected, useRowSelection } from '../components/selection';
 
 const ROLES = [
   ['super_admin', 'Super Admin', 'مشرف أعلى'],
@@ -181,12 +182,33 @@ export default function Users() {
 
   const modules = catalog?.modules || {};
   const moduleIds = [...PAGE_ORDER.filter((id) => modules[id]), ...Object.keys(modules).filter((id) => !PAGE_ORDER.includes(id))];
+  const selection = useRowSelection(rows);
+  const removeSelected = async () => {
+    const proceed = await notify.confirm({
+      title: tx('Supprimer les utilisateurs', 'حذف المستخدمين'),
+      message: tx(`${selection.selected.length} compte(s) seront retirés.`, `سيتم حذف ${selection.selected.length} حسابات.`),
+      cancelLabel: tx('Annuler', 'إلغاء'),
+      confirmLabel: tx('Supprimer', 'حذف')
+    });
+    if (!proceed) return;
+    const errors = await eachSelected(selection.selected, (id) => api.delete(`/users/${id}`));
+    selection.setSelected([]);
+    load();
+    if (errors.length) fail({ response: { data: { message: errors[0] } } });
+    else notify.success({ title: tx('Utilisateurs supprimés', 'تم حذف المستخدمين'), message: tx('La sélection a été traitée.', 'تمت معالجة التحديد.') });
+  };
 
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h1 className="text-2xl font-extrabold">{tx('Utilisateurs', 'المستخدمون')}</h1><div className="flex flex-wrap gap-2">{allowed('users', 'view') && <Link className="btn btn-ghost" to="/users/performance">{tx('Performance', 'الأداء')}</Link>}{allowed('users', 'create') && <button className="btn btn-primary" onClick={openCreate}>{tx('Inviter', 'إضافة')}</button>}</div></div>
-      <div className="card table-wrap"><table className="data"><thead><tr><th></th><th>{tx('Nom', 'الاسم')}</th><th>Email</th><th>{tx('Rôle', 'الدور')}</th><th>{tx('Actions', 'إجراءات')}</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row._id}><td><Avatar user={row} size={36} /></td><td className="font-bold"><span className="user-name"><span className={`presence-dot${online.has(String(row._id)) ? ' is-online' : ''}`} role="img" aria-label={online.has(String(row._id)) ? tx('En ligne', 'متصل') : tx('Hors ligne', 'غير متصل')} title={online.has(String(row._id)) ? tx('En ligne', 'متصل') : tx('Hors ligne', 'غير متصل')} />{row.name}</span></td><td>{row.email}</td><td>{roleLabel(row.role, tx)}</td><td><div className="row-actions">{allowed('users', 'edit') && <button className="btn btn-edit" type="button" onClick={() => openEdit(row)}><Pencil size={15} />{tx('Modifier', 'تعديل')}</button>}{allowed('users', 'delete') && <button className="btn btn-delete" type="button" onClick={async () => {
+      <SelectionBar count={selection.selected.length} label={tx('sélectionnés', 'محددة')}>
+        {allowed('users', 'delete') && <button className="btn btn-danger" type="button" onClick={removeSelected}>{tx('Supprimer', 'حذف')}</button>}
+      </SelectionBar>
+      <div className="card table-wrap"><table className="data"><thead><tr>
+        <th><SelectAll boxRef={selection.allBox} checked={selection.allSelected} onChange={selection.toggleAll} label={tx('Tout sélectionner', 'تحديد الكل')} /></th>
+        <th></th><th>{tx('Nom', 'الاسم')}</th><th>Email</th><th>{tx('Rôle', 'الدور')}</th><th>{tx('Actions', 'إجراءات')}</th>
+      </tr></thead>
+        <tbody>{rows.map((row) => <tr key={row._id}><td><RowCheck checked={selection.selected.includes(row._id)} onChange={(checked) => selection.toggleOne(row._id, checked)} label={row.name} /></td><td><Avatar user={row} size={36} /></td><td className="font-bold"><span className="user-name"><span className={`presence-dot${online.has(String(row._id)) ? ' is-online' : ''}`} role="img" aria-label={online.has(String(row._id)) ? tx('En ligne', 'متصل') : tx('Hors ligne', 'غير متصل')} title={online.has(String(row._id)) ? tx('En ligne', 'متصل') : tx('Hors ligne', 'غير متصل')} />{row.name}</span></td><td>{row.email}</td><td>{roleLabel(row.role, tx)}</td><td><div className="row-actions">{allowed('users', 'edit') && <button className="btn btn-edit" type="button" onClick={() => openEdit(row)}><Pencil size={15} />{tx('Modifier', 'تعديل')}</button>}{allowed('users', 'delete') && <button className="btn btn-delete" type="button" onClick={async () => {
               const proceed = await notify.confirm({
                 title: tx('Supprimer l’utilisateur', 'حذف المستخدم'),
                 message: tx(`Retirer ${row.name} de FBMS ?`, `حذف ${row.name} من FBMS؟`),

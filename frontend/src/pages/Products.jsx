@@ -7,6 +7,7 @@ import { money } from '../utils';
 import { Empty, Field, Modal, Pagination } from '../components/ui';
 import ProductImage, { latestProductImage } from '../components/ProductImage';
 import { WarningAlert } from '../notifications/alerts';
+import { RowCheck, SelectAll, SelectionBar, eachSelected, useRowSelection } from '../components/selection';
 
 const blank = { name: '', code: '', description: '', category: '', purchasePrice: 0, sellingPrice: 0, discount: 0, stock: 0, status: 'active' };
 
@@ -17,6 +18,7 @@ export default function Products() {
   const [alerts, setAlerts] = useState([]);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
   const [search, setSearch] = useState('');
   const [form, setForm] = useState(null);
   const [file, setFile] = useState(null);
@@ -38,7 +40,7 @@ export default function Products() {
 
   const load = () => {
     api.get('/products', { params: { page, search, limit: 20, excludeArchived: '1' } }).then((res) => {
-      setRows(res.data.items); setPages(res.data.pages);
+      setRows(res.data.items); setPages(res.data.pages); setTotal(res.data.total || 0);
     }).catch(fail);
     api.get('/products/low-stock').then((res) => setAlerts(res.data.items)).catch(() => {});
     api.get('/products/categories').then((res) => setCategories(res.data.items)).catch(fail);
@@ -134,6 +136,36 @@ export default function Products() {
     }
   };
 
+  const selection = useRowSelection(rows);
+  const selectEveryProduct = async () => {
+    const ids = [];
+    let pageNo = 1;
+    let pageCount = 1;
+    try {
+      do {
+        const res = await api.get('/products', { params: { page: pageNo, search, limit: 200, excludeArchived: '1' } });
+        ids.push(...(res.data.items || []).map((item) => item._id));
+        pageCount = res.data.pages || 1;
+        pageNo += 1;
+      } while (pageNo <= pageCount);
+      selection.setSelected([...new Set(ids)]);
+    } catch (error) { fail(error); }
+  };
+  const removeSelected = async () => {
+    const proceed = await notify.confirm({
+      title: tx('Supprimer les produits', 'حذف المنتجات'),
+      message: tx(`${selection.selected.length} produit(s) seront retirés du catalogue.`, `سيتم حذف ${selection.selected.length} منتجات من الكتالوج.`),
+      cancelLabel: tx('Annuler', 'إلغاء'),
+      confirmLabel: tx('Supprimer', 'حذف')
+    });
+    if (!proceed) return;
+    const errors = await eachSelected(selection.selected, (id) => api.delete(`/products/${id}`));
+    selection.setSelected([]);
+    load();
+    if (errors.length) fail({ response: { data: { message: errors[0] } } });
+    else notify.success({ title: tx('Produits retirés', 'تم حذف المنتجات'), message: tx('La sélection a été traitée.', 'تمت معالجة التحديد.') });
+  };
+
   const exportStock = async () => {
     try {
       await downloadFile('/documents/export', { category: 'products', type: 'stock', format: 'xlsx' }, 'fbms-stock.xlsx');
@@ -153,9 +185,29 @@ export default function Products() {
       </div>
       {!!alerts.length && <WarningAlert title={tx('Stock faible', 'مخزون منخفض')} message={alerts.map((item) => `${item.name} (${item.stock})`).join(' · ')} />}
       <div className="card p-4"><input className="field" placeholder={tx('Rechercher', 'بحث')} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
+      <SelectionBar count={selection.selected.length} label={tx('sélectionnés', 'محددة')}>
+        {selection.allSelected && total > selection.selected.length && (
+          <button className="btn btn-ghost" type="button" onClick={selectEveryProduct}>{tx(`Sélectionner les ${total} produits`, `تحديد كل المنتجات (${total})`)}</button>
+        )}
+        {allowed('products', 'delete') && <button className="btn btn-danger" type="button" onClick={removeSelected}>{tx('Supprimer', 'حذف')}</button>}
+      </SelectionBar>
       <div className="card table-wrap">
-        <table className="data"><thead><tr><th>{tx('Code', 'الرمز')}</th><th>{tx('Produit', 'المنتج')}</th><th>{tx('Catégorie', 'الفئة')}</th><th className="num">{tx('Stock', 'المخزون')}</th><th className="num">{tx('Vente', 'البيع')}</th><th>{tx('Actions', 'إجراءات')}</th></tr></thead>
-          <tbody>{rows.map((row) => <tr key={row._id}><td>{row.code}</td><td><div className="flex items-center gap-3"><ProductImage src={latestProductImage(row.images)} alt={row.name} /><span className="font-bold">{row.name}</span></div></td><td>{row.categoryName || '—'}</td><td className="num">{row.stock}</td><td className="num">{money(row.effectivePrice || row.sellingPrice)}</td><td><div className="row-actions">{allowed('products', 'edit') && <button className="btn btn-edit" type="button" onClick={() => { setFile(null); setForm({ ...row, category: row.category || '' }); }}><Pencil size={15} />{tx('Modifier', 'تعديل')}</button>}{allowed('products', 'delete') && <button className="btn btn-delete" type="button" onClick={() => remove(row)}><Trash2 size={15} />{tx('Supprimer', 'حذف')}</button>}</div></td></tr>)}</tbody>
+        <table className="data">
+          <thead><tr>
+            <th><SelectAll boxRef={selection.allBox} checked={selection.allSelected} onChange={selection.toggleAll} label={tx('Tout sélectionner', 'تحديد الكل')} /></th>
+            <th>{tx('Code', 'الرمز')}</th><th>{tx('Produit', 'المنتج')}</th><th>{tx('Catégorie', 'الفئة')}</th><th className="num">{tx('Stock', 'المخزون')}</th><th className="num">{tx('Vente', 'البيع')}</th><th>{tx('Actions', 'إجراءات')}</th>
+          </tr></thead>
+          <tbody>{rows.map((row) => (
+            <tr key={row._id}>
+              <td><RowCheck checked={selection.selected.includes(row._id)} onChange={(checked) => selection.toggleOne(row._id, checked)} label={row.name} /></td>
+              <td>{row.code}</td>
+              <td><div className="flex items-center gap-3"><ProductImage src={latestProductImage(row.images)} alt={row.name} /><span className="font-bold">{row.name}</span></div></td>
+              <td>{row.categoryName || '—'}</td>
+              <td className="num">{row.stock}</td>
+              <td className="num">{money(row.effectivePrice || row.sellingPrice)}</td>
+              <td><div className="row-actions">{allowed('products', 'edit') && <button className="btn btn-edit" type="button" onClick={() => { setFile(null); setForm({ ...row, category: row.category || '' }); }}><Pencil size={15} />{tx('Modifier', 'تعديل')}</button>}{allowed('products', 'delete') && <button className="btn btn-delete" type="button" onClick={() => remove(row)}><Trash2 size={15} />{tx('Supprimer', 'حذف')}</button>}</div></td>
+            </tr>
+          ))}</tbody>
         </table>
         {!rows.length && <Empty text={tx('Aucun produit.', 'لا توجد منتجات.')} />}
         <Pagination page={page} pages={pages} onPage={setPage} />
