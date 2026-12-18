@@ -50,7 +50,8 @@ export default function Orders() {
   const location = useLocation();
   const navigate = useNavigate();
   const [rows, setRows] = useState([]);
-  const [meta, setMeta] = useState({ page: 1, pages: 1 });
+  const [meta, setMeta] = useState({ page: 1, pages: 1, total: 0 });
+  const allBox = useRef(null);
   const [filters, setFilters] = useState({ search: '', status: '', city: '', product: '', from: '', to: '', page: 1 });
   const [lookups, setLookups] = useState({ cities: [], products: [], carriers: [], campaigns: [], couriers: [] });
   const [form, setForm] = useState(null);
@@ -66,7 +67,7 @@ export default function Orders() {
     const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
     api.get('/orders', { params }).then((res) => {
       setRows(res.data.items);
-      setMeta({ page: res.data.page, pages: res.data.pages });
+      setMeta({ page: res.data.page, pages: res.data.pages, total: res.data.total || 0 });
     }).catch(fail);
   };
 
@@ -272,6 +273,37 @@ export default function Orders() {
     setForm({ ...form, city: id, shippingCost: city ? city.shippingPrice : '' });
   };
 
+  const pageIds = rows.map((row) => row._id);
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
+  const somePageSelected = pageIds.some((id) => selected.includes(id));
+  useEffect(() => {
+    if (allBox.current) allBox.current.indeterminate = somePageSelected && !allPageSelected;
+  }, [somePageSelected, allPageSelected]);
+
+  const togglePage = (checked) => {
+    setSelected((current) => (checked
+      ? [...new Set([...current, ...pageIds])]
+      : current.filter((id) => !pageIds.includes(id))));
+  };
+
+  const selectEveryOrder = async () => {
+    const params = Object.fromEntries(Object.entries(filters).filter(([key, value]) => value && key !== 'page'));
+    const ids = [];
+    let page = 1;
+    let pages = 1;
+    try {
+      do {
+        const res = await api.get('/orders', { params: { ...params, page, limit: 200 } });
+        ids.push(...(res.data.items || []).map((item) => item._id));
+        pages = res.data.pages || 1;
+        page += 1;
+      } while (page <= pages);
+      setSelected([...new Set(ids)]);
+    } catch (error) {
+      fail(error);
+    }
+  };
+
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -320,6 +352,11 @@ export default function Orders() {
       {selected.length > 0 && canManage && (
         <div className="card flex flex-wrap items-center gap-2 p-3">
           <span className="text-sm">{selected.length} {tx('sélectionnées', 'محددة')}</span>
+          {allPageSelected && meta.total > selected.length && (
+            <button className="btn btn-ghost" type="button" onClick={selectEveryOrder}>
+              {tx(`Sélectionner les ${meta.total} commandes`, `تحديد كل الطلبات (${meta.total})`)}
+            </button>
+          )}
           <select className="select max-w-xs" value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)}>
             {STATUSES.map((status) => <option key={status}>{status}</option>)}
           </select>
@@ -369,13 +406,35 @@ export default function Orders() {
       <div className="card table-wrap">
         <table className="data">
           <thead><tr>
-            {!courier && <th></th>}<th>N°</th><th>{tx('Date', 'التاريخ')}</th><th>{tx('Client', 'الزبون')}</th><th>{tx('Ville', 'المدينة')}</th><th>{tx('Produit', 'المنتج')}</th>
+            {!courier && (
+              <th>
+                <input
+                  ref={allBox}
+                  className="row-check"
+                  type="checkbox"
+                  aria-label={tx('Tout sélectionner', 'تحديد الكل')}
+                  checked={allPageSelected}
+                  onChange={(event) => togglePage(event.target.checked)}
+                />
+              </th>
+            )}
+            <th>N°</th><th>{tx('Date', 'التاريخ')}</th><th>{tx('Client', 'الزبون')}</th><th>{tx('Ville', 'المدينة')}</th><th>{tx('Produit', 'المنتج')}</th>
             <th className="num">{tx('Total', 'المجموع')}</th><th>{tx('Statut', 'الحالة')}</th><th>{tx('Actions', 'إجراءات')}</th>
           </tr></thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row._id}>
-                {!courier && <td><input type="checkbox" checked={selected.includes(row._id)} onChange={(e) => setSelected(e.target.checked ? [...selected, row._id] : selected.filter((id) => id !== row._id))} /></td>}
+                {!courier && (
+                  <td>
+                    <input
+                      className="row-check"
+                      type="checkbox"
+                      aria-label={row.orderNumber}
+                      checked={selected.includes(row._id)}
+                      onChange={(event) => setSelected(event.target.checked ? [...selected, row._id] : selected.filter((id) => id !== row._id))}
+                    />
+                  </td>
+                )}
                 <td className="font-bold">{row.orderNumber}</td>
                 <td>{formatDate(row.orderDate)}</td>
                 <td>
